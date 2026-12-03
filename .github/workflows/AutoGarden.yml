@@ -35,9 +35,6 @@ jobs:
           TODAY=$(date '+%Y-%m-%d')
           TARGET_FILE=".garden_daily_target"
 
-          # =========================
-          # DIAGNOSTIC DUMP (on failure)
-          # =========================
           dump_diagnostics() {
             echo "===== DIAGNOSTICS ====="
             echo "--- git status ---"; git status --porcelain=v1 || true
@@ -48,19 +45,15 @@ jobs:
           }
           trap 'rc=$?; echo "[ERROR] Step failed with exit code $rc"; dump_diagnostics; exit $rc' ERR
 
-          # =========================
           # 1. CEK JAM AKTIF (09:00 - 21:00 WIB)
-          # =========================
           if [ "$HOUR" -lt 9 ] || [ "$HOUR" -gt 21 ]; then
             echo "[INFO] Outside active hours (09-21 WIB). Sleeping..."
             exit 0
           fi
 
-          # =========================
           # 2. TENTUKAN TARGET BERDASARKAN HARI
           #    Senin-Jumat: Random 3-8
           #    Sabtu-Minggu: Random 1-5
-          # =========================
           LAST_TARGET_DATE=$(git show "HEAD:$TARGET_FILE" 2>/dev/null | head -1) || LAST_TARGET_DATE=""
 
           if [ "$LAST_TARGET_DATE" = "$TODAY" ]; then
@@ -78,9 +71,7 @@ jobs:
 
           echo "[INFO] Date: $TODAY (Day $DAY) | Target: $DAILY_TARGET"
 
-          # =========================
           # 3. HITUNG COMMIT HARI INI
-          # =========================
           COUNT=$(git log --since="$TODAY 00:00:00" --until="$TODAY 23:59:59" --pretty=oneline | wc -l)
           echo "[INFO] Current commits: $COUNT / $DAILY_TARGET"
 
@@ -91,9 +82,7 @@ jobs:
 
           REMAIN=$(( DAILY_TARGET - COUNT ))
 
-          # =========================
           # 4. JUMLAH COMMIT SESI INI (Random 1-3)
-          # =========================
           SESSION_MAX=$(( (RANDOM % 3) + 1 ))
 
           if [ "$SESSION_MAX" -gt "$REMAIN" ]; then
@@ -104,9 +93,7 @@ jobs:
 
           echo "[INFO] Session: $SESSION_COUNT commit(s) | Remaining: $REMAIN"
 
-          # =========================
           # 5. LOOP COMMIT DENGAN DELAY ACAK
-          # =========================
           COMMITTED=0
           for ((i=1; i<=SESSION_COUNT; i++))
           do
@@ -144,9 +131,7 @@ jobs:
             fi
           done
 
-          # =========================
           # 6. PUSH AMAN (retry + rebase fallback)
-          # =========================
           if [ "$COMMITTED" -eq 0 ]; then
             echo "[INFO] No new commits this session. Nothing to push."
             exit 0
