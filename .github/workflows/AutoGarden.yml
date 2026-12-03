@@ -22,14 +22,31 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
+
           git config user.name "satriazoid"
-          git config user.email "satriazoid@users.noreply.github.com"
+          git config user.email "satriaalfa77@gmail.com"
           git remote set-url origin https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}
 
           export TZ="Asia/Jakarta"
           HOUR=$(date +%H)
+          HOUR=$((10#$HOUR))   # 09 -> 9, hindari octal error
           DAY=$(date +%u)       # 1=Senin ... 7=Minggu
           TODAY=$(date '+%Y-%m-%d')
+          TARGET_FILE=".garden_daily_target"
+
+          # =========================
+          # DIAGNOSTIC DUMP (on failure)
+          # =========================
+          dump_diagnostics() {
+            echo "===== DIAGNOSTICS ====="
+            echo "--- git status ---"; git status --porcelain=v1 || true
+            echo "--- git log (last 5) ---"; git log --oneline -5 || true
+            echo "--- garden_log.txt ---"; cat garden_log.txt || true
+            echo "--- .garden_daily_target ---"; cat "$TARGET_FILE" || true
+            echo "======================="
+          }
+          trap 'rc=$?; echo "[ERROR] Step failed with exit code $rc"; dump_diagnostics; exit $rc' ERR
 
           # =========================
           # 1. CEK JAM AKTIF (09:00 - 21:00 WIB)
@@ -44,19 +61,15 @@ jobs:
           #    Senin-Jumat: Random 3-8
           #    Sabtu-Minggu: Random 1-5
           # =========================
-          TARGET_FILE=".garden_daily_target"
-
-          LAST_TARGET_DATE=$(git show HEAD:$TARGET_FILE 2>/dev/null | head -1 || echo "")
+          LAST_TARGET_DATE=$(git show "HEAD:$TARGET_FILE" 2>/dev/null | head -1) || LAST_TARGET_DATE=""
 
           if [ "$LAST_TARGET_DATE" = "$TODAY" ]; then
-            DAILY_TARGET=$(git show HEAD:$TARGET_FILE 2>/dev/null | tail -1)
+            DAILY_TARGET=$(git show "HEAD:$TARGET_FILE" 2>/dev/null | tail -1) || DAILY_TARGET=""
           else
             if [ "$DAY" -le 5 ]; then
-              # Senin - Jumat: 3 sampai 8
               DAILY_TARGET=$(( (RANDOM % 6) + 3 ))
               DAY_TYPE="Weekday"
             else
-              # Sabtu - Minggu: 1 sampai 5
               DAILY_TARGET=$(( (RANDOM % 5) + 1 ))
               DAY_TYPE="Weekend"
             fi
@@ -94,6 +107,7 @@ jobs:
           # =========================
           # 5. LOOP COMMIT DENGAN DELAY ACAK
           # =========================
+          COMMITTED=0
           for ((i=1; i<=SESSION_COUNT; i++))
           do
             DELAY=$(( (RANDOM % 91) + 30 ))
@@ -103,7 +117,6 @@ jobs:
             TIMESTAMP=$(date '+%Y-%m-%d %H:%M:%S')
             echo "Growth log: $TIMESTAMP - Step $i/$SESSION_COUNT - Seed:$RANDOM" > garden_log.txt
 
-            # Simpan target harian agar konsisten sepanjang hari
             printf "%s\n%s" "$TODAY" "$DAILY_TARGET" > .garden_daily_target
 
             git add garden_log.txt .garden_daily_target
@@ -124,13 +137,41 @@ jobs:
 
             if ! git diff --cached --quiet; then
               git commit -m "$MSG"
-              echo "[OK] Committed: $MSG"
+              COMMITTED=$((COMMITTED + 1))
+              echo "[OK] Committed ($COMMITTED/$SESSION_COUNT): $MSG"
+            else
+              echo "[INFO] No staged changes for step $i; skipping commit."
             fi
           done
 
           # =========================
-          # 6. PUSH AMAN
+          # 6. PUSH AMAN (retry + rebase fallback)
           # =========================
-          git pull --rebase origin main
-          git push origin main
+          if [ "$COMMITTED" -eq 0 ]; then
+            echo "[INFO] No new commits this session. Nothing to push."
+            exit 0
+          fi
+
+          PUSHED=0
+          for attempt in 1 2 3; do
+            echo "[INFO] Push attempt $attempt/3..."
+            if git pull --rebase origin main; then
+              if git push origin main; then
+                PUSHED=1
+                break
+              else
+                echo "[WARN] Push failed on attempt $attempt."
+              fi
+            else
+              echo "[WARN] Rebase pull failed on attempt $attempt; aborting rebase."
+              git rebase --abort 2>/dev/null || true
+            fi
+            sleep $(( attempt * 5 ))
+          done
+
+          if [ "$PUSHED" -ne 1 ]; then
+            echo "[ERROR] Failed to push after 3 attempts."
+            exit 1
+          fi
+
           echo "[OK] Pushed successfully."
